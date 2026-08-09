@@ -202,6 +202,69 @@ def get_index_klines(index_code: str, market: MarketCode, days: int = 120) -> li
         return []
 
 
+def _fetch_akshare_kline_fallback(
+    symbol: str, market: MarketCode, days: int, *, secid_override: str | None = None
+) -> list[KlineData]:
+    """东财 push2his 不可达时的 akshare 新浪源兜底（CN/HK 个股 + 指数）。"""
+    import warnings
+    warnings.filterwarnings("ignore")
+    try:
+        import akshare as ak
+    except ImportError:
+        return []
+
+    sym = (symbol or "").strip()
+    if not sym:
+        return []
+
+    try:
+        if secid_override:
+            # 指数（get_index_klines 传入 secid_override）：用新浪指数接口
+            code = sym.upper()
+            if code == "HSI":
+                df = ak.stock_hk_index_daily_sina(symbol="HSI")
+            else:
+                sina_index_code = {
+                    "000300": "sh000300",  # 沪深300
+                    "000001": "sh000001",  # 上证指数
+                    "399001": "sz399001",  # 深证成指
+                    "399006": "sz399006",  # 创业板指
+                }.get(code)
+                if not sina_index_code:
+                    return []
+                df = ak.stock_zh_index_daily(symbol=sina_index_code)
+        elif market == MarketCode.CN:
+            df = ak.stock_zh_a_daily(symbol=f"{get_cn_prefix(sym)}{sym}", adjust="qfq")
+        elif market == MarketCode.HK:
+            df = ak.stock_hk_daily(symbol=sym, adjust="qfq")
+        else:
+            return []
+
+        if df is None or df.empty:
+            return []
+
+        need_days = max(1, int(days or 1))
+        out: list[KlineData] = []
+        for _, row in df.iterrows():
+            try:
+                out.append(
+                    KlineData(
+                        date=str(row["date"])[:10],
+                        open=float(row["open"]),
+                        close=float(row["close"]),
+                        high=float(row["high"]),
+                        low=float(row["low"]),
+                        volume=float(row.get("volume", 0) or 0),
+                    )
+                )
+            except Exception:
+                continue
+        return out[-need_days:] if len(out) > need_days else out
+    except Exception as e:
+        logger.warning(f"akshare K线兜底失败 {sym}: {e}{_source_suffix()}")
+        return []
+
+
 def _fetch_eastmoney_klines(
     symbol: str, market: MarketCode, days: int, *, secid_override: str | None = None
 ) -> list[KlineData]:
@@ -294,6 +357,13 @@ def _fetch_eastmoney_klines(
         logger.warning(
             f"Eastmoney 获取 {symbol} K线失败: {last_err}{_source_suffix()}"
         )
+        # push2his 不可达 → akshare 新浪源兜底（个股/指数）
+        fb = _fetch_akshare_kline_fallback(
+            sym, market, need_days, secid_override=secid_override
+        )
+        if fb:
+            _EASTMONEY_CACHE[cache_key] = (now, len(fb), fb)
+            return fb[-need_days:] if len(fb) > need_days else fb
         stale = _EASTMONEY_CACHE.get(cache_key)
         if stale:
             bars = stale[2]
