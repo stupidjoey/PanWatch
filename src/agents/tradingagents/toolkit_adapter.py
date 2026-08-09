@@ -539,19 +539,26 @@ def _stock_meta_header(symbol: str) -> str:
     return "\n".join(lines)
 
 
-def _research_reports_for_symbol(symbol: str, limit: int = 5) -> str:
+def _research_reports_for_symbol(symbol: str, limit: int = 5, max_age_days: int = 14) -> str:
     """查 research_reports 表里与标的相关的最近解析研报,返回文本块。
 
     匹配逻辑: 研报的 related_stocks 含该 symbol,或行业命中白名单(作为行业背景)。
+    时间窗口: 只取最近 max_age_days 天内入库的研报(created_at, UTC),避免积压/过期研报。
     """
     try:
+        from datetime import datetime, timedelta
         from src.web.database import SessionLocal
         from src.web.models import ResearchReport
+
+        cutoff = datetime.utcnow() - timedelta(days=max_age_days)
         db = SessionLocal()
         try:
             rows = (
                 db.query(ResearchReport)
-                .filter(ResearchReport.status == "parsed")
+                .filter(
+                    ResearchReport.status == "parsed",
+                    ResearchReport.created_at >= cutoff,
+                )
                 .order_by(ResearchReport.id.desc())
                 .limit(50)
                 .all()
