@@ -60,6 +60,38 @@ def build_stock_metadata_context(
     return "\n".join(lines)
 
 
+def _get_total_market_value() -> float:
+    """从估值快照表取最新一批的总持仓市值（securities_value_base 合计，人民币）。
+
+    系统有定时估值快照（portfolio_valuation_snapshots），比在渲染时逐只拉现价
+    更省也更一致。取不到（表空/异常）时返回 0，由调用方 fallback 成本口径。
+    """
+    try:
+        from src.web.database import SessionLocal
+        from src.web.models import PortfolioValuationSnapshot
+
+        db = SessionLocal()
+        try:
+            latest = (
+                db.query(PortfolioValuationSnapshot)
+                .order_by(PortfolioValuationSnapshot.valued_at.desc())
+                .first()
+            )
+            if latest is None:
+                return 0.0
+            batch_id = latest.batch_id
+            rows = (
+                db.query(PortfolioValuationSnapshot)
+                .filter(PortfolioValuationSnapshot.batch_id == batch_id)
+                .all()
+            )
+            return sum(float(r.securities_value_base or 0) for r in rows)
+        finally:
+            db.close()
+    except Exception:
+        return 0.0
+
+
 def build_portfolio_context(
     portfolio,
     stock_symbol: str,
@@ -114,11 +146,32 @@ def build_portfolio_context(
         style_map = {"short": "短线", "swing": "波段", "long": "长线"}
         style_zh = "/".join(style_map.get(s, s) for s in styles) if styles else "波段"
 
+        # 单股仓位占比（市值口径）: 分子=该股现价×股数, 分母=快照表总持仓市值
+        # （防止 LLM 用 股票成本/(股票成本+现金) 瞎算）
+        total_market_value = _get_total_market_value()
+        if current_price and current_price > 0 and total_market_value > 0:
+            stock_mv = current_price * total_qty
+            stock_weight_pct = stock_mv / total_market_value * 100
+            weight_note = (
+                f" (market value {stock_mv:.0f} / total portfolio market value {total_market_value:.0f})"
+            )
+        elif total_assets_pre > 0:
+            # fallback: 无现价或快照缺失时用成本口径
+            stock_weight_pct = total_cost_value / total_assets_pre * 100
+            weight_note = " (cost basis / total assets, fallback)"
+        else:
+            stock_weight_pct = 0.0
+            weight_note = ""
+
         lines.append(f"\n## Holding for {stock_symbol}")
         lines.append(f"- Quantity: {total_qty} shares (across {len(positions)} account(s))")
         lines.append(f"- Average cost: {avg_cost:.2f}")
         lines.append(f"- Total cost basis: {total_cost_value:.2f}")
         lines.append(f"- Trading style: {style_text} ({style_zh})")
+        lines.append(
+            f"- THIS STOCK WEIGHT: {stock_weight_pct:.1f}% of total portfolio"
+            f"{weight_note}"
+        )
 
         # PnL(需当前价)
         if current_price and current_price > 0:
@@ -142,7 +195,10 @@ def build_portfolio_context(
         ratio = (total_market / total_assets * 100) if total_assets > 0 else 0
         lines.append(f"- Available cash: {total_available:.2f}")
         lines.append(f"- Total position cost basis: {total_market:.2f}")
-        lines.append(f"- Position ratio: {ratio:.1f}% (positions / total assets)")
+        lines.append(
+            f"- Position ratio (ALL holdings combined / total assets): {ratio:.1f}%"
+            " — this is the WHOLE portfolio's position ratio, NOT any single stock's weight."
+        )
         lines.append(f"- Number of holdings: {len(all_positions)}")
 
     lines.append(
