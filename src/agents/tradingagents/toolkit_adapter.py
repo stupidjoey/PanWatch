@@ -539,6 +539,81 @@ def _stock_meta_header(symbol: str) -> str:
     return "\n".join(lines)
 
 
+def _research_reports_for_symbol(symbol: str, limit: int = 5) -> str:
+    """查 research_reports 表里与标的相关的最近解析研报,返回文本块。
+
+    匹配逻辑: 研报的 related_stocks 含该 symbol,或行业命中白名单(作为行业背景)。
+    """
+    try:
+        from src.web.database import SessionLocal
+        from src.web.models import ResearchReport
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(ResearchReport)
+                .filter(ResearchReport.status == "parsed")
+                .order_by(ResearchReport.id.desc())
+                .limit(50)
+                .all()
+            )
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"[TA toolkit] 查研报失败: {e}")
+        return ""
+
+    if not rows:
+        return ""
+
+    matched = []
+    for r in rows:
+        raw = r.raw_data or {}
+        stocks = raw.get("related_stocks") or []
+        hit = any(
+            str(s.get("symbol", "")) == symbol or s.get("name") == symbol
+            for s in stocks
+        )
+        if hit:
+            matched.append((r, "个股关联"))
+            continue
+        # 行业研报兜底: 标题/行业含白名单词也可作背景(不标个股关联)
+        industry = raw.get("meta", {}).get("industry", "") or r.industry or ""
+        if industry:
+            from src.core.research_report import filter_by_industry as _rpt_filter
+            if _rpt_filter(industry)[0]:
+                matched.append((r, "行业背景"))
+        if len(matched) >= limit:
+            break
+
+    if not matched:
+        return ""
+
+    lines = ["\n[相关行业研报(深度解析):]"]
+    for r, tag in matched[:limit]:
+        raw = r.raw_data or {}
+        meta = raw.get("meta", {}) or {}
+        rating = raw.get("rating", {}) or {}
+        core = raw.get("core_view", {}) or {}
+        rating_str = rating.get("rating", "")
+        tp = rating.get("target_price")
+        tp_str = f", 目标价 {tp}" if tp else ""
+        header = f"- [{tag}] {r.title}"
+        if rating_str:
+            header += f" | 评级:{rating_str}{tp_str}"
+        lines.append(header)
+        if core.get("one_sentence"):
+            lines.append(f"  核心: {core['one_sentence'][:200]}")
+        # 关键数据前 5 条
+        kd = raw.get("key_data") or []
+        for d in kd[:5]:
+            metric = d.get("metric", "")
+            value = d.get("value", "")
+            unit = d.get("unit", "")
+            if metric and value:
+                lines.append(f"  · {metric}: {value}{unit}")
+    return "\n".join(lines)
+
+
 def _serve_from_panwatch(method_name: str, symbol: str, kwargs: dict, args: tuple = ()) -> str:
     """从 _cache()(当前 context 的数据)构造 TradingAgents 期望的数据格式(CSV / JSON 字符串)。
 
@@ -575,8 +650,14 @@ def _serve_from_panwatch(method_name: str, symbol: str, kwargs: dict, args: tupl
     # 2) 公告/事件/新闻:get_finnhub_news / get_news / get_events / get_global_news / get_insider_*
     if any(k in method for k in ("news", "event", "announce", "insider")):
         events = _cache().get("events") or []
+        # 追加:相关行业研报(从 research_reports 表查白名单行业最近解析结果)
+        report_block = _research_reports_for_symbol(symbol)
+        if events and report_block:
+            return f"{header}\n\n{_events_to_text(events, limit=20)}\n\n{report_block}"
         if events:
             return f"{header}\n\n{_events_to_text(events, limit=20)}"
+        if report_block:
+            return f"{header}\n\n{report_block}"
         return (
             f"{header}\n\n[No company-specific news/events available for {symbol}. "
             "DO NOT pull unrelated global news as a substitute — focus the analysis "

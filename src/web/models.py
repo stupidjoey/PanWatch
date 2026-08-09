@@ -377,6 +377,33 @@ class AnalysisHistory(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
+class ResearchReport(Base):
+    """研报深度解析结果（FreshRSS feed/212 行业研报 → PDF 下载 → LLM 提炼）"""
+
+    __tablename__ = "research_reports"
+    __table_args__ = (
+        UniqueConstraint("report_id", name="uq_report_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    report_id = Column(String, nullable=False)  # PDF 的 H3_AP..._1 或 RSS 的 external_id
+    title = Column(String, nullable=False)
+    broker = Column(String, default="")  # 券商
+    industry = Column(String, default="")  # 行业
+    report_type = Column(String, default="")  # 行业深度/周报/点评
+    publish_date = Column(String, default="")  # YYYY-MM-DD
+    pdf_url = Column(String, default="")
+    source = Column(String, default="freshrss")  # freshrss / rsshub
+    content_md = Column(Text, default="")  # Markdown 渲染版（给人看）
+    raw_data = Column(JSON, default={})  # 完整 JSON（给 agent 吃）
+    status = Column(String, default="parsed")  # parsed / filtered / failed
+    filter_reason = Column(String, default="")  # 被过滤的原因（行业不在白名单）
+    confidence = Column(Float, default=0.0)
+    cost_usd = Column(Float, default=0.0)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 class StockContextSnapshot(Base):
     """按股票/日期保存结构化上下文快照（用于跨天记忆）"""
 
