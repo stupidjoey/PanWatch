@@ -567,6 +567,137 @@ class EastMoneyNewsCollector(BaseNewsCollector):
         )
 
 
+class ClsNewsCollector(BaseNewsCollector):
+    """
+    财联社电报采集器（全局快讯）
+
+    数据源: akshare stock_info_global_cls（财联社官方电报流，分钟级实时）
+    特点: 快讯之王，覆盖政策/行业/公司快讯，质量高、实时性强。
+    注: 全局快讯不按个股过滤，由 /news 接口的 is_related 按自选股关键词匹配。
+    """
+
+    source = "cls"
+
+    async def fetch_news(self, symbols: list[str] | None = None, since: datetime | None = None) -> list[NewsItem]:
+        import hashlib
+
+        cache_key = "cls_global"
+        cached = _get_cached(cache_key)
+        if cached is not None:
+            if since:
+                return [n for n in cached if n.publish_time >= since]
+            return cached
+
+        try:
+            import akshare as ak
+            df = await asyncio.to_thread(ak.stock_info_global_cls)
+        except Exception as e:
+            logger.warning(f"财联社电报采集失败: {e}{source_suffix()}")
+            return []
+
+        if df is None or df.empty:
+            return []
+
+        result = []
+        for _, row in df.iterrows():
+            try:
+                title = str(row.get("标题", "") or "").strip()
+                content = str(row.get("内容", "") or "").strip()
+                if not title:
+                    continue
+                date_str = str(row.get("发布日期", "") or "").strip()
+                time_str = str(row.get("发布时间", "") or "").strip()
+                try:
+                    publish_time = datetime.strptime(f"{date_str} {time_str}".strip(), "%Y-%m-%d %H:%M:%S")
+                except (ValueError, TypeError):
+                    publish_time = datetime.now()
+
+                ext_id = hashlib.md5(f"{publish_time}{title}".encode()).hexdigest()[:16]
+                importance = 2 if any(k in title for k in ["重磅", "突发", "紧急", "重大"]) else 1
+                result.append(NewsItem(
+                    source=self.source,
+                    external_id=ext_id,
+                    title=title,
+                    content=content[:300],
+                    publish_time=publish_time,
+                    symbols=[],
+                    importance=importance,
+                    url="",
+                ))
+            except Exception as e:
+                logger.debug(f"解析财联社电报失败: {e}")
+
+        _set_cached(cache_key, result)
+        if since:
+            return [n for n in result if n.publish_time >= since]
+        return result
+
+
+class SinaGlobalNewsCollector(BaseNewsCollector):
+    """
+    新浪全球快讯采集器（全局快讯）
+
+    数据源: akshare stock_info_global_sina（新浪财经全球快讯）
+    特点: 免费稳定，偏全球宏观/社会/国际新闻，与财联社内容互补（实测 0 重复）。
+    注: 全局快讯不按个股过滤，由 /news 接口的 is_related 按自选股关键词匹配。
+    """
+
+    source = "sina_global"
+
+    async def fetch_news(self, symbols: list[str] | None = None, since: datetime | None = None) -> list[NewsItem]:
+        import hashlib
+
+        cache_key = "sina_global"
+        cached = _get_cached(cache_key)
+        if cached is not None:
+            if since:
+                return [n for n in cached if n.publish_time >= since]
+            return cached
+
+        try:
+            import akshare as ak
+            df = await asyncio.to_thread(ak.stock_info_global_sina)
+        except Exception as e:
+            logger.warning(f"新浪全球快讯采集失败: {e}{source_suffix()}")
+            return []
+
+        if df is None or df.empty:
+            return []
+
+        result = []
+        for _, row in df.iterrows():
+            try:
+                content = str(row.get("内容", "") or "").strip()
+                if not content:
+                    continue
+                title = content[:40]
+                time_str = str(row.get("时间", "") or "").strip()
+                try:
+                    publish_time = datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S")
+                except (ValueError, TypeError):
+                    publish_time = datetime.now()
+
+                ext_id = hashlib.md5(f"{publish_time}{content}".encode()).hexdigest()[:16]
+                importance = 2 if any(k in content for k in ["重磅", "突发", "紧急", "重大"]) else 1
+                result.append(NewsItem(
+                    source=self.source,
+                    external_id=ext_id,
+                    title=title,
+                    content=content[:300],
+                    publish_time=publish_time,
+                    symbols=[],
+                    importance=importance,
+                    url="",
+                ))
+            except Exception as e:
+                logger.debug(f"解析新浪全球快讯失败: {e}")
+
+        _set_cached(cache_key, result)
+        if since:
+            return [n for n in result if n.publish_time >= since]
+        return result
+
+
 class NewsCollector:
     """聚合新闻采集器"""
 
@@ -577,12 +708,16 @@ class NewsCollector:
             symbol_names=config.get("symbol_names")  # 可选，不传则自动从数据库获取
         ),
         "eastmoney": lambda config: EastMoneyNewsCollector(),
+        "cls": lambda config: ClsNewsCollector(),
+        "sina_global": lambda config: SinaGlobalNewsCollector(),
     }
 
     def __init__(self, collectors: list[BaseNewsCollector] | None = None):
         self.collectors = collectors or [
             EastMoneyStockNewsCollector(),  # 个股新闻
             EastMoneyNewsCollector(),        # 个股公告
+            ClsNewsCollector(),              # 财联社电报（全局快讯）
+            SinaGlobalNewsCollector(),       # 新浪全球快讯（全局快讯）
         ]
 
     @classmethod

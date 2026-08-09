@@ -16,6 +16,8 @@ SOURCE_LABELS = {
     "xueqiu": "雪球",
     "eastmoney_news": "东财资讯",
     "eastmoney": "东财公告",
+    "cls": "财联社",
+    "sina_global": "新浪快讯",
 }
 
 
