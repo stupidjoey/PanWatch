@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import random
+import socket as _socket
 import threading
 import time
 from contextlib import contextmanager
@@ -24,6 +25,25 @@ from typing import Any
 import httpx
 
 logger = logging.getLogger(__name__)
+
+
+# ── 强制 IPv4 优先 ────────────────────────────────────────────────────────
+# 东财行情/资金流接口的域名(CNAME 到 push2hisipv6.trafficmanager.cn)会解析出
+# IPv6 地址, 而本机 IPv6 到东财端点不通(TCP 能建连但服务端立即断开):
+#   httpx/anyio 认为 TCP 已连通 → HTTP 层失败 → 不会回退到 IPv4 → 资金流全挂。
+# 这里在 socket 层把解析结果过滤为仅 IPv4(仅当域名存在 A 记录时);
+# 纯 IPv6-only 域名不受影响(退回原始结果)。进程内所有出站连接(httpx/requests)
+# 共用该解析, 一劳永逸覆盖所有采集器。
+_orig_getaddrinfo = _socket.getaddrinfo
+
+
+def _ipv4_first_getaddrinfo(*args, **kwargs):
+    results = _orig_getaddrinfo(*args, **kwargs)
+    ipv4 = [r for r in results if r[0] == _socket.AF_INET]
+    return ipv4 if ipv4 else results
+
+
+_socket.getaddrinfo = _ipv4_first_getaddrinfo
 
 
 # ── 调用来源标记(全局共享)──────────────────────────────────────────────

@@ -9,11 +9,16 @@ from src.models.market import MarketCode
 
 logger = logging.getLogger(__name__)
 
-# 东方财富资金流向 API
-EASTMONEY_FLOW_URL = "https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get"
+# 东方财富资金流向 API（主/备双主机，主 host 故障自动切备）
+# push2his 为实时主机; push2delay 为延迟主机（日级数据差异可忽略）。
+# 2026-08-09: push2his 全线 IP 不可达（连 IPv4 也挂），push2delay 正常 → 加容灾。
+EASTMONEY_FLOW_URLS = [
+    "https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get",
+    "https://push2delay.eastmoney.com/api/qt/stock/fflow/daykline/get",
+]
 
 # 资金流为日级数据、变动慢:中等 TTL 缓存 + 按 host 节流,避免直连调用每轮重复拉。
-_FLOW_HOST = "push2his.eastmoney.com"
+_FLOW_HOSTS = ["push2his.eastmoney.com", "push2delay.eastmoney.com"]
 _FLOW_MIN_INTERVAL_S = 0.2
 _FLOW_CACHE = TTLCache(default_ttl_sec=600.0)
 
@@ -85,18 +90,24 @@ class CapitalFlowCollector:
             "Referer": "https://quote.eastmoney.com/",
         }
 
-        data = market_get(
-            EASTMONEY_FLOW_URL,
-            host_key=_FLOW_HOST,
-            params=params,
-            headers=headers,
-            min_interval_s=_FLOW_MIN_INTERVAL_S,
-            timeout=8,
-            retries=2,
-            parse="json",
-            symbol=symbol,
-            log_label="资金流",
-        )
+        data = None
+        last_err = None
+        for url, host_key in zip(EASTMONEY_FLOW_URLS, _FLOW_HOSTS):
+            data = market_get(
+                url,
+                host_key=host_key,
+                params=params,
+                headers=headers,
+                min_interval_s=_FLOW_MIN_INTERVAL_S,
+                timeout=8,
+                retries=2,
+                parse="json",
+                symbol=symbol,
+                log_label="资金流",
+            )
+            if data:
+                break
+            last_err = f"{host_key} 不可用"
         if not data:
             return None
 
