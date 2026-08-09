@@ -667,7 +667,15 @@ def _research_reports_for_symbol(symbol: str, limit: int = 5, max_age_days: int 
         rating_str = rating.get("rating", "")
         tp = rating.get("target_price")
         tp_str = f", 目标价 {tp}" if tp else ""
-        header = f"- [{tag}] {r.title}"
+        # 研报日期: 优先 publish_date(研报发布日), 缺失时退回入库日期 created_at
+        report_date = (r.publish_date or "").strip()
+        if not report_date:
+            try:
+                report_date = r.created_at.strftime("%Y-%m-%d") if r.created_at else ""
+            except Exception:
+                report_date = ""
+        date_str = f" [{report_date}]" if report_date else ""
+        header = f"- [{tag}]{date_str} {r.title}"
         if rating_str:
             header += f" | 评级:{rating_str}{tp_str}"
         lines.append(header)
