@@ -172,6 +172,11 @@ def build_portfolio_context(
             f"- THIS STOCK WEIGHT: {stock_weight_pct:.1f}% of total portfolio"
             f"{weight_note}"
         )
+        lines.append(
+            f"- IMPORTANT: This is ONE of {len(all_positions)} total holdings in the"
+            " user's portfolio (see Account Overview below). The user does NOT hold only"
+            " this single stock."
+        )
 
         # PnL(需当前价)
         if current_price and current_price > 0:
