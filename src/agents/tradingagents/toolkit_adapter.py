@@ -162,6 +162,66 @@ _ROUTE_TO_VENDOR_IMPORT_SITES = (
 )
 
 
+# ── Reddit 行业关键词映射 ────────────────────────────────────────────────────
+# sentiment_analyst 的 fetch_reddit_posts(ticker) 按 ticker 硬搜 Reddit:
+# A股/ETF 代码(如 159326)在 Reddit 上几乎零帖子,但行业话题(power grid /
+# grid equipment / transformer 等)讨论很多。这里把常见 A股/ETF/港股标的
+# 映射到行业英文关键词,让情绪分析能抓到行业相关讨论;未映射的(美股等)
+# 保持原 ticker 搜索。
+_REDDIT_KEYWORD_MAP: dict[str, str] = {
+    # 电网设备 / 特高压
+    "159326": "power grid",        # 电网设备ETF华夏
+    "512800": "banks",            # 银行ETF华宝
+    "512460": "battery",          # 电池ETF华夏
+    # A股个股 → 行业/公司英文关键词
+    "600036": "China Merchants Bank",  # 招商银行
+    "600312": "power grid equipment",  # 平高电气
+    # 港股
+    "00753": "Air China",
+    "00670": "China Eastern Airlines",
+    "01055": "China Southern Airlines",
+    "00823": "Link REIT",
+}
+
+# 只 patch sentiment_analyst 模块里的引用(import-time binding):
+# fetch_reddit_posts 在 sentiment_analyst 里是 `from ...reddit import fetch_reddit_posts`,
+# 所以必须替换 sentiment_analyst 模块属性,不能只 patch dataflows.reddit。
+_SENTIMENT_ANALYST_MODULE = "tradingagents.agents.analysts.sentiment_analyst"
+_REDDIT_PATCHED = False
+
+
+def _patched_fetch_reddit_posts(ticker: str, *args, **kwargs) -> str:
+    """包装 sentiment_analyst 的 fetch_reddit_posts:命中行业映射用关键词搜。"""
+    from tradingagents.dataflows.reddit import fetch_reddit_posts as _orig
+
+    query = _REDDIT_KEYWORD_MAP.get(str(ticker).upper()) or _REDDIT_KEYWORD_MAP.get(str(ticker))
+    if query:
+        logger.info(f"[TA toolkit] Reddit 按行业关键词搜索 {ticker} → '{query}'")
+        return _orig(query, *args, **kwargs)
+    return _orig(ticker, *args, **kwargs)
+
+
+def _ensure_reddit_keyword_patched() -> None:
+    """进程级幂等安装 sentiment_analyst.fetch_reddit_posts 行业关键词补丁。"""
+    global _REDDIT_PATCHED
+    if _REDDIT_PATCHED:
+        return
+    import importlib
+
+    with _patch_lock:
+        if _REDDIT_PATCHED:
+            return
+        try:
+            mod = importlib.import_module(_SENTIMENT_ANALYST_MODULE)
+        except ImportError:
+            return
+        if not hasattr(mod, "fetch_reddit_posts"):
+            return
+        mod.fetch_reddit_posts = _patched_fetch_reddit_posts
+        _REDDIT_PATCHED = True
+        logger.info("[TA toolkit] sentiment_analyst.fetch_reddit_posts 已接管(A股/ETF 按行业关键词搜 Reddit)")
+
+
 # patch 引用计数:多个并发深度分析共享同一次安装,第一个进入者保存真
 # route_to_vendor 并装到所有 import site,最后一个退出才恢复。数据隔离靠
 # _PANWATCH_DATA(ContextVar),patch 本身只需进程级安装一次 —— 消除原先
@@ -349,6 +409,9 @@ def patch_route_to_vendor():
     # 同时接管 load_ohlcv:新上游 get_verified_market_snapshot 绕过 route_to_vendor
     # 直连 yfinance,A股/港股拉不到会 NoMarketDataError(永久安装,非 PanWatch 标的透传)。
     _ensure_load_ohlcv_patched()
+
+    # Reddit 行业关键词: sentiment_analyst 按 ticker 硬搜,A股/ETF 零结果 → 映射行业词
+    _ensure_reddit_keyword_patched()
 
     import importlib
     with _patch_lock:
