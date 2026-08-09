@@ -342,7 +342,7 @@ class EastMoneyStockNewsCollector(BaseNewsCollector):
             "param": {
                 "cmsArticleWebOld": {
                     "searchScope": "default",
-                    "sort": "default",
+                    "sort": "time",  # 按发布时间倒序，避免相关度排序把旧闻挤进第一页
                     "pageIndex": 1,
                     "pageSize": 15,
                     "preTag": "",
