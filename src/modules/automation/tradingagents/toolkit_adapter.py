@@ -397,6 +397,57 @@ def _patched_route_to_vendor(method_name: str, *args, **kwargs):
     return upstream_result
 
 
+
+
+# ── Reddit 行业关键词映射（本地扩展）────────────────────────────────────────
+# sentiment_analyst 的 fetch_reddit_posts(ticker) 按 ticker 硬搜 Reddit；
+# A 股/ETF 代码在 Reddit 上几乎无帖子，行业话题却很多。映射到英文行业关键词，
+# 未映射标的保持原 ticker 搜索。
+_REDDIT_KEYWORD_MAP: dict[str, str] = {
+    "159326": "power grid",
+    "512800": "banks",
+    "512460": "battery",
+    "600036": "China Merchants Bank",
+    "600312": "power grid equipment",
+    "00753": "Air China",
+    "00670": "China Eastern Airlines",
+    "01055": "China Southern Airlines",
+    "00823": "Link REIT",
+}
+_SENTIMENT_ANALYST_MODULE = "tradingagents.agents.analysts.sentiment_analyst"
+_REDDIT_PATCHED = False
+
+
+def _patched_fetch_reddit_posts(ticker: str, *args, **kwargs) -> str:
+    from tradingagents.dataflows.reddit import fetch_reddit_posts as _orig
+
+    query = _REDDIT_KEYWORD_MAP.get(str(ticker).upper()) or _REDDIT_KEYWORD_MAP.get(str(ticker))
+    if query:
+        logger.info(f"[TA toolkit] Reddit 按行业关键词搜索 {ticker} → '{query}'")
+        return _orig(query, *args, **kwargs)
+    return _orig(ticker, *args, **kwargs)
+
+
+def _ensure_reddit_keyword_patched() -> None:
+    global _REDDIT_PATCHED
+    if _REDDIT_PATCHED:
+        return
+    import importlib
+
+    with _patch_lock:
+        if _REDDIT_PATCHED:
+            return
+        try:
+            mod = importlib.import_module(_SENTIMENT_ANALYST_MODULE)
+        except ImportError:
+            return
+        if not hasattr(mod, "fetch_reddit_posts"):
+            return
+        mod.fetch_reddit_posts = _patched_fetch_reddit_posts
+        _REDDIT_PATCHED = True
+        logger.info("[TA toolkit] sentiment_analyst.fetch_reddit_posts 已接管")
+
+
 @contextmanager
 def patch_route_to_vendor():
     """Monkeypatch tradingagents.dataflows.router.route_to_vendor + 所有 import sites。
@@ -417,6 +468,8 @@ def patch_route_to_vendor():
         logger.warning("[TA toolkit] tradingagents 未安装,跳过 monkeypatch")
         yield
         return
+
+    _ensure_reddit_keyword_patched()
 
     if not hasattr(ta_interface, "route_to_vendor"):
         logger.warning(
