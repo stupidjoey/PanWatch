@@ -23,6 +23,8 @@ export interface DashboardMarketIndex {
   change_pct: number | null
   change_amount: number | null
   prev_close: number | null
+  /** 近20日收盘价,用于首页指数走势 sparkline;取数失败/无映射(如美股指数)则为空数组 */
+  spark?: number[]
 }
 
 export interface DashboardMarketStatus {
@@ -57,6 +59,8 @@ export interface DashboardAccountSummary {
   total_market_value: number
   total_pnl: number
   total_pnl_pct: number
+  /** 今日盈亏(账户内所有持仓 daily_pnl 汇总,元) */
+  total_daily_pnl: number
   total_assets: number
   positions: DashboardPosition[]
 }
@@ -68,6 +72,8 @@ export interface DashboardPortfolioSummary {
     total_cost: number
     total_pnl: number
     total_pnl_pct: number
+    /** 今日盈亏(全账户汇总,元) */
+    total_daily_pnl: number
     available_funds: number
     total_assets: number
   }
@@ -109,6 +115,7 @@ export interface DashboardHistoryItem {
 export interface DashboardSuggestion {
   action: string
   action_label: string
+  error_code?: string | null
   signal?: string | null
   reason?: string | null
   should_alert?: boolean
@@ -131,10 +138,9 @@ export interface DashboardMonitorStock {
   cost_price: number | null
   pnl_pct: number | null
   trading_style: string | null
-  suggestion: DashboardSuggestion | null
 }
 
-export interface DashboardIntradayScanResponse {
+export interface DashboardIntradaySnapshotResponse {
   stocks: DashboardMonitorStock[]
   available_funds: number
 }
@@ -241,16 +247,7 @@ export const dashboardApi = {
   history: (params: Record<string, QueryValue>) =>
     fetchAPI<DashboardHistoryItem[]>(withQuery('/history', params)),
 
-  intradayScan: (params?: { analyze?: boolean }) =>
-    fetchAPI<DashboardIntradayScanResponse>(
-      withQuery('/agents/intraday/scan', {
-        analyze: params?.analyze,
-      }),
-      {
-        method: 'POST',
-        timeoutMs: params?.analyze ? 90000 : 30000,
-      }
-    ),
+  intradaySnapshot: () => fetchAPI<DashboardIntradaySnapshotResponse>('/agents/intraday/snapshot'),
 
   overview: (params?: {
     market?: 'ALL' | 'CN' | 'HK' | 'US'

@@ -6,7 +6,15 @@
 
 from __future__ import annotations
 
+import atexit
+import os
+import tempfile
 from unittest.mock import AsyncMock
+
+# Set before importing application modules; never initialize a developer database.
+_TEST_DATA = tempfile.TemporaryDirectory(prefix="panwatch-pytest-")
+os.environ["DATA_DIR"] = _TEST_DATA.name
+atexit.register(_TEST_DATA.cleanup)
 
 import pytest
 
@@ -35,12 +43,12 @@ def _suppress_notifications(request, monkeypatch):
 
     # patch NotifierManager.notify / notify_with_result
     monkeypatch.setattr(
-        "src.core.notifier.NotifierManager.notify",
+        "src.platform.notifications.notifier.NotifierManager.notify",
         AsyncMock(return_value=None),
         raising=False,
     )
     monkeypatch.setattr(
-        "src.core.notifier.NotifierManager.notify_with_result",
+        "src.platform.notifications.notifier.NotifierManager.notify_with_result",
         AsyncMock(return_value={"success": True, "suppressed": True}),
         raising=False,
     )
@@ -50,7 +58,7 @@ def _suppress_notifications(request, monkeypatch):
 def _mock_stock_link_platform(monkeypatch):
     """避免 stock_link 模块访问数据库读取平台设置。"""
     monkeypatch.setattr(
-        "src.core.stock_link.get_platform",
+        "src.modules.administration.stock_link.get_platform",
         lambda: "xueqiu",
     )
 
@@ -58,18 +66,16 @@ def _mock_stock_link_platform(monkeypatch):
 @pytest.fixture(autouse=True)
 def _clear_market_caches():
     """清空采集层内存缓存,避免用例间互相污染(K线/报价/资金流等现按 TTL 缓存)。"""
-    from src.collectors import (
-        akshare_collector,
+    from src.platform.marketdata.collectors import (
         capital_flow_collector,
-        discovery_collector,
         kline_collector,
     )
+    from src.modules.market.api import market as market_api
 
     def _clear():
         kline_collector.clear_kline_cache()
-        akshare_collector._QUOTE_CACHE.clear()
         capital_flow_collector._FLOW_CACHE.clear()
-        discovery_collector._DISCOVERY_CACHE.clear()
+        market_api.clear_indices_cache()
 
     _clear()
     yield
@@ -84,8 +90,8 @@ def _ensure_db_schema():
     data/panwatch.db 无表会报 'no such table: stocks'。这里在会话开始时幂等建表
     (本地已有表则无副作用),与各用例自建的内存库互不影响。
     """
-    from src.web import models  # noqa: F401  注册所有 ORM 模型到 Base.metadata
-    from src.web.database import Base, engine
+    import src.platform.persistence.models  # noqa: F401  注册所有 ORM 模型到 Base.metadata
+    from src.platform.persistence.database import Base, engine
 
     Base.metadata.create_all(engine)
     yield
