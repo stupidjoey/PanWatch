@@ -228,6 +228,70 @@ def _cached_symbol() -> str:
     return str(getattr(stock, "symbol", "") or "").strip()
 
 
+
+
+def _research_reports_for_symbol(symbol: str, limit: int = 5, max_age_days: int = 14) -> str:
+    """查 research_reports 表里与标的相关的最近解析研报,返回文本块(本地扩展)。"""
+    try:
+        from datetime import datetime, timedelta
+
+        from src.platform.persistence.database import SessionLocal
+        from src.platform.persistence.models import ResearchReport
+
+        cutoff = datetime.utcnow() - timedelta(days=max_age_days)
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(ResearchReport)
+                .filter(
+                    ResearchReport.status == "parsed",
+                    ResearchReport.created_at >= cutoff,
+                )
+                .order_by(ResearchReport.id.desc())
+                .limit(50)
+                .all()
+            )
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001 - 研报缺失不影响分析
+        logger.warning("[TA toolkit] 查研报失败: %s", e)
+        return ""
+
+    if not rows:
+        return ""
+
+    matched = []
+    for r in rows:
+        raw = r.raw_data or {}
+        stocks = raw.get("related_stocks") or []
+        hit = any(
+            str(s.get("symbol", "")) == symbol or s.get("name") == symbol
+            for s in stocks
+        )
+        if hit:
+            matched.append((r, "个股关联"))
+            continue
+        industry = raw.get("meta", {}).get("industry", "") or r.industry or ""
+        if industry:
+            from src.modules.research.reports import filter_by_industry as _rpt_filter
+
+            if _rpt_filter(industry)[0]:
+                matched.append((r, "行业背景"))
+        if len(matched) >= limit:
+            break
+
+    if not matched:
+        return ""
+
+    lines = ["【相关券商研报(最近 14 天)】"]
+    for r, tag in matched:
+        meta = (r.raw_data or {}).get("meta", {})
+        headline = meta.get("core_view") or meta.get("summary") or r.title
+        lines.append(f"- [{tag}] {r.title}")
+        lines.append(f"  券商: {r.broker or meta.get('broker', '')} | 日期: {r.publish_date} | {headline[:200]}")
+    return "\n".join(lines)
+
+
 def _patched_route_to_vendor(method_name: str, *args, **kwargs):
     """模块级无状态 patch:A 股走 PanWatch(读 _cache()),港股先试上游再兜底,其余放行。
 
@@ -903,6 +967,11 @@ def _serve_from_panwatch(method_name: str, symbol: str, kwargs: dict, args: tupl
     # 2) 公告/事件/新闻:get_finnhub_news / get_news / get_events / get_global_news / get_insider_*
     if any(k in method for k in ("news", "event", "announce", "insider")):
         events = _cache().get("events") or []
+        report_block = _research_reports_for_symbol(symbol)
+        if events and report_block:
+            return f"{header}\n\n{_events_to_text(events, limit=20)}\n\n{report_block}"
+        if report_block and not events:
+            return f"{header}\n\n{report_block}"
         if events:
             return f"{header}\n\n{_events_to_text(events, limit=20)}"
         return (

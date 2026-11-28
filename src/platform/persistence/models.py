@@ -1664,3 +1664,30 @@ class PortfolioValuationSnapshot(Base):
     created_at = Column(DateTime, nullable=False, server_default=func.now())
 
     account = relationship("Account")
+
+
+class ResearchReport(Base):
+    """研报深度解析结果(FreshRSS feed/212 行业研报 → PDF → LLM 提炼,本地扩展)。"""
+
+    __tablename__ = "research_reports"
+    __table_args__ = (
+        UniqueConstraint("report_id", name="uq_report_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    report_id = Column(String, nullable=False)
+    title = Column(String, nullable=False)
+    broker = Column(String, default="")
+    industry = Column(String, default="")
+    report_type = Column(String, default="")
+    publish_date = Column(String, default="")
+    pdf_url = Column(String, default="")
+    source = Column(String, default="freshrss")
+    content_md = Column(Text, default="")
+    raw_data = Column(JSON, default={})
+    status = Column(String, default="parsed")
+    filter_reason = Column(String, default="")
+    confidence = Column(Float, default=0.0)
+    cost_usd = Column(Float, default=0.0)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
