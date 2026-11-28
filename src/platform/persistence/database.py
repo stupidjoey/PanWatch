@@ -83,10 +83,44 @@ def init_db():
             time.sleep(delay)
 
 
+
+
+# 本地分支历史迁移与上游版本号撞车(119/120)。上游同号是不同迁移,
+# 若直接跳过会导致 PAT/MCP、预测评估等建表缺失。这里在跑迁移前把
+# 本地历史迁移挪到 9000+ 段,让上游 101-150 全部按原号执行。
+_LEGACY_MIGRATION_RENAMES = {
+    (119, "stock_asset_type"): (9001, "local_stock_asset_type"),
+    (120, "portfolio_ledger_and_valuations"): (9002, "local_portfolio_ledger"),
+}
+
+
+def _renumber_legacy_migrations(engine) -> None:
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        table_exists = conn.execute(
+            text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'")
+        ).first()
+        if not table_exists:
+            return
+        for (version, name), (new_version, new_name) in _LEGACY_MIGRATION_RENAMES.items():
+            row = conn.execute(
+                text("SELECT name FROM schema_migrations WHERE version=:v"), {"v": version}
+            ).first()
+            if row and row[0] == name:
+                conn.execute(
+                    text(
+                        "UPDATE schema_migrations SET version=:nv, name=:nn WHERE version=:v"
+                    ),
+                    {"nv": new_version, "nn": new_name, "v": version},
+                )
+
+
 def _init_db_once() -> None:
     # Take the recovery snapshot before any schema or legacy data changes.
     if os.path.exists(DB_PATH) and os.path.getsize(DB_PATH) > 0 and has_pending_migrations(engine):
         _backup_db_before_migration()
+    _renumber_legacy_migrations(engine)
     Base.metadata.create_all(bind=engine)
     _migrate(engine)
     _migrate_old_providers(engine)
