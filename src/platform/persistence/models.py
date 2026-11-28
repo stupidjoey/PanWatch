@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -1603,3 +1604,63 @@ class MCPCallLog(Base):
     duration_ms = Column(Integer, default=0)
     client_ip = Column(String, nullable=True)
     called_at = Column(DateTime, server_default=func.now())
+
+
+class PortfolioTransaction(Base):
+    """真实账户投资流水（本地扩展）。"""
+
+    __tablename__ = "portfolio_transactions"
+    __table_args__ = (
+        Index("ix_portfolio_tx_account_occurred", "account_id", "occurred_at"),
+        Index("ix_portfolio_tx_stock_occurred", "stock_id", "occurred_at"),
+        Index("ix_portfolio_tx_type_occurred", "event_type", "occurred_at"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="RESTRICT"), nullable=False)
+    stock_id = Column(Integer, ForeignKey("stocks.id", ondelete="SET NULL"), nullable=True)
+    position_id_snapshot = Column(Integer, nullable=True)
+    event_type = Column(String, nullable=False)
+    stock_symbol = Column(String, default="")
+    stock_name = Column(String, default="")
+    stock_market = Column(String, default="")
+    quantity = Column(Numeric(24, 8), nullable=True)
+    unit_price = Column(Numeric(24, 8), nullable=True)
+    gross_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    net_amount = Column(Numeric(24, 8), nullable=False, default=0)
+    cash_delta_base = Column(Numeric(24, 8), nullable=False, default=0)
+    cost_basis_base = Column(Numeric(24, 8), nullable=False, default=0)
+    realized_pnl_base = Column(Numeric(24, 8), nullable=False, default=0)
+    currency = Column(String, nullable=False, default="CNY")
+    fx_rate_to_base = Column(Numeric(24, 10), nullable=False, default=1)
+    occurred_at = Column(DateTime, nullable=False)
+    recorded_at = Column(DateTime, nullable=False, server_default=func.now())
+    idempotency_key = Column(String, nullable=True, unique=True)
+    note = Column(String, default="")
+
+    account = relationship("Account")
+    stock = relationship("Stock")
+
+
+class PortfolioValuationSnapshot(Base):
+    """真实账户估值快照（本地扩展）。"""
+
+    __tablename__ = "portfolio_valuation_snapshots"
+    __table_args__ = (
+        Index("ix_portfolio_val_account_time", "account_id", "valued_at"),
+        Index("ix_portfolio_val_batch", "batch_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    batch_id = Column(String, nullable=False)
+    kind = Column(String, nullable=False, default="manual")
+    cash_value_base = Column(Numeric(24, 8), nullable=False, default=0)
+    securities_value_base = Column(Numeric(24, 8), nullable=False, default=0)
+    total_value_base = Column(Numeric(24, 8), nullable=False, default=0)
+    valuation_complete = Column(Boolean, nullable=False, default=True)
+    missing_price_count = Column(Integer, nullable=False, default=0)
+    valued_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+
+    account = relationship("Account")

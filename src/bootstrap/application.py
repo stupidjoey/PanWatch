@@ -38,7 +38,7 @@ from src.modules.market.api import (
 )
 from src.modules.mobile import api as mobile_api
 from src.modules.paper_trading.api import paper_trading
-from src.modules.portfolio.api import accounts, dashboard, history
+from src.modules.portfolio.api import accounts, dashboard, history, ledger
 from src.modules.research.api import (
     context,
     evaluations,
@@ -103,6 +103,9 @@ app.include_router(
 )
 app.include_router(
     accounts.router, prefix="/api", tags=["accounts"], dependencies=protected
+)
+app.include_router(
+    ledger.router, prefix="/api/portfolio", tags=["portfolio-ledger"], dependencies=protected,
 )
 app.include_router(
     agents.router, prefix="/api/agents", tags=["agents"], dependencies=protected

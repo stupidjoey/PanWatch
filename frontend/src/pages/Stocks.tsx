@@ -28,6 +28,11 @@ import StockPriceAlertPanel from '@panwatch/biz-ui/components/stock-price-alert-
 import { useTranslation } from 'react-i18next'
 import { localizeAgentDescription, localizeAgentName } from '@/i18n/agent-labels'
 import { getCurrentLocale } from '@/i18n'
+import TransactionsPanel from '@/components/portfolio/TransactionsPanel'
+import PerformancePanel from '@/components/portfolio/PerformancePanel'
+import CashFlowDialog from '@/components/portfolio/CashFlowDialog'
+import DividendDialog from '@/components/portfolio/DividendDialog'
+
 import { browserTimezone } from '@panwatch/base-ui'
 import { applyMarketStatuses, mergePortfolioQuotes, toQuoteMap, type Position, type PortfolioSummary, type QuoteResponse, type DisplayQuote } from '@/lib/portfolio-quotes'
 import { MarketCalendarStatus, type MarketStatus } from '@/components/MarketCalendarStatus'
@@ -107,8 +112,14 @@ export default function StocksPage() {
   const [refreshInterval, setRefreshInterval] = useLocalStorage('panwatch_stocks_refreshInterval', 30)
   const [lastRefreshTime, setLastRefreshTime] = useState<Date | null>(null)
 
-  type ViewTab = 'positions' | 'watchlist'
+  type ViewTab = 'positions' | 'watchlist' | 'transactions' | 'performance'
   const [savedViewTab, setViewTab] = useLocalStorage<ViewTab>('panwatch_stocks_viewTab', 'positions')
+  const [ledgerRefreshKey, setLedgerRefreshKey] = useState(0)
+  const [cashFlowDialogOpen, setCashFlowDialogOpen] = useState(false)
+  const [cashFlowType, setCashFlowType] = useState<'DEPOSIT' | 'WITHDRAWAL'>('DEPOSIT')
+  const [dividendDialogOpen, setDividendDialogOpen] = useState(false)
+  const [dividendTarget, setDividendTarget] = useState<{ accountId: number | null; stockId: number | null }>({ accountId: null, stockId: null })
+
 
   // 建议池建议（来自 /suggestions API）
   const [poolSuggestions, setPoolSuggestions] = useState<Record<string, PoolSuggestion>>({})
@@ -1521,6 +1532,26 @@ export default function StocksPage() {
           >
             {stockT('stocksPage.messages.watch')} <span className="ml-1 font-mono text-[11px] opacity-70">{watchlistCount}</span>
           </button>
+          <button
+            onClick={() => setViewTab('transactions')}
+            className={`px-3 py-1.5 rounded-md text-[12px] transition-colors ${
+              viewTab === 'transactions'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            流水
+          </button>
+          <button
+            onClick={() => setViewTab('performance')}
+            className={`px-3 py-1.5 rounded-md text-[12px] transition-colors ${
+              viewTab === 'performance'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            年度绩效
+          </button>
         </div>
       </div>
 
@@ -2059,6 +2090,19 @@ export default function StocksPage() {
       )}
 
       {/* Watchlist */}
+      {viewTab === 'transactions' && (
+        <TransactionsPanel
+          accounts={accounts}
+          refreshKey={ledgerRefreshKey}
+          onDividend={() => { setDividendTarget({ accountId: null, stockId: null }); setDividendDialogOpen(true) }}
+          onCashFlow={(type) => { setCashFlowType(type); setCashFlowDialogOpen(true) }}
+        />
+      )}
+
+      {viewTab === 'performance' && (
+        <PerformancePanel accounts={accounts} refreshKey={ledgerRefreshKey} />
+      )}
+
       {viewTab === 'watchlist' && (
         <div data-tour="watchlist" className="card p-4">
           <div className="flex items-center justify-between mb-3">
@@ -2597,6 +2641,24 @@ export default function StocksPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <DividendDialog
+        open={dividendDialogOpen}
+        accounts={accounts}
+        stocks={stocks}
+        initialAccountId={dividendTarget.accountId}
+        initialStockId={dividendTarget.stockId}
+        onOpenChange={setDividendDialogOpen}
+        onSaved={() => setLedgerRefreshKey(k => k + 1)}
+      />
+
+      <CashFlowDialog
+        open={cashFlowDialogOpen}
+        accounts={accounts}
+        initialType={cashFlowType}
+        onOpenChange={setCashFlowDialogOpen}
+        onSaved={() => setLedgerRefreshKey(k => k + 1)}
+      />
 
       <NewsDialog open={newsDialogOpen} onOpenChange={setNewsDialogOpen} symbol={newsDialogSymbol}
         onSymbolChange={setNewsDialogSymbol} loading={newsLoading} news={news} stocks={stocks} onLoad={loadNews} />
