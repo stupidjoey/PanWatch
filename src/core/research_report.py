@@ -599,6 +599,16 @@ def _save_filtered(db, item, reason: str) -> None:
 
 def _save_failed(db, item, error: str) -> None:
     from src.web.models import ResearchReport
+    exist = (
+        db.query(ResearchReport)
+        .filter(ResearchReport.report_id == item.external_id)
+        .first()
+    )
+    if exist:
+        exist.status = "failed"
+        exist.filter_reason = error[:200]
+        db.commit()
+        return
     report = ResearchReport(
         report_id=item.external_id,
         title=item.title,

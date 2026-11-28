@@ -659,7 +659,7 @@ def get_tradingagents_budget(db: Session = Depends(get_db)):
         selected_analysts=list(
             cfg.get("analyst_types", ["market", "social", "news", "fundamentals"])
         ),
-        model=str(cfg.get("deep_model") or "deepseek-chat"),
+        model=str(cfg.get("deep_model") or "deepseek-flash"),
     )
 
     return {

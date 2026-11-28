@@ -103,6 +103,7 @@ def estimate_cost(
 
     # 单价表(美元/百万 token)
     PRICING = {
+        "deepseek-flash": (0.30, 1.20),
         "deepseek-chat": (0.14, 0.28),
         "deepseek-reasoner": (0.55, 2.19),
         "gpt-4o-mini": (0.15, 0.60),

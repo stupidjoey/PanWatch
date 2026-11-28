@@ -61,8 +61,8 @@ async def main() -> None:
         print("❌ 未配置 AI 服务,无法解析研报")
         sys.exit(1)
 
-    client = AIClient(base_url=svc.base_url, api_key=svc.api_key, model=model.name)
-    print(f"🤖 AI: {svc.name}/{model.name}")
+    client = AIClient(base_url=svc.base_url, api_key=svc.api_key, model=model.model or model.name)
+    print(f"🤖 AI: {svc.name}/{model.name} ({model.model})")
 
     stats = await run_research_pipeline(
         client,

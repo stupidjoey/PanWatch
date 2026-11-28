@@ -1,6 +1,6 @@
 import requests, json, os, sys
 
-BASE = "https://stupidjoey-panwatch.fly.dev"
+BASE = "http://127.0.0.1:8000"
 pw = sys.argv[1]
 
 r = requests.post(f"{BASE}/api/auth/login", json={"username":"stupidjoey","password":pw})

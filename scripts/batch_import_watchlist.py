@@ -10,7 +10,7 @@ import sys
 import urllib.request
 import urllib.error
 
-PANWATCH_URL = "https://stupidjoey-panwatch.fly.dev"
+PANWATCH_URL = "http://127.0.0.1:8000"
 AUTH_ENDPOINT = f"{PANWATCH_URL}/api/auth/login"
 STOCKS_ENDPOINT = f"{PANWATCH_URL}/api/stocks"
 

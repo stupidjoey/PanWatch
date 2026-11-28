@@ -54,6 +54,9 @@ def _tencent_symbol(symbol: str, market: MarketCode = MarketCode.CN) -> str:
         示例：920001（贝特瑞）、836239（诺思兰德）
       - 其他未知前缀，默认归为深市 sz
     """
+    if symbol.startswith("hf_"):
+        # 外盘期货/商品（如 hf_GC 纽约黄金、hf_OIL 布伦特原油）已是腾讯完整代码，直接透传
+        return symbol
     if market == MarketCode.HK:
         # 例如：00700（腾讯控股）→ hk00700，03690（美团-W）→ hk03690
         return f"hk{symbol}"
@@ -145,6 +148,52 @@ def _parse_tencent_line(line: str) -> dict | None:
         return None
 
 
+def _parse_tencent_hf_line(line: str) -> dict | None:
+    """解析腾讯外盘期货/商品行情（hf_ 前缀，逗号分隔）。
+
+    字段(逗号分隔): 最新价,涨跌幅%,买价,卖价,最高,最低,时间,昨结,今开,量,持仓,?,日期,名称
+    """
+    if "=\"\"" in line or not line.strip():
+        return None
+    try:
+        var, value = line.split('="', 1)
+        value = value.rstrip('";')
+        parts = value.split(",")
+        if len(parts) < 9:
+            return None
+
+        def _f(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return 0.0
+
+        symbol = var.strip().replace("v_", "", 1)  # v_hf_GC -> hf_GC
+        current_price = _f(parts[0])
+        prev_close = _f(parts[7])
+        return {
+            "name": parts[13] if len(parts) > 13 else "",
+            "symbol": symbol,
+            "current_price": current_price,
+            "prev_close": prev_close,
+            "open_price": _f(parts[8]),
+            "volume": 0.0,
+            "change_amount": current_price - prev_close,
+            "change_pct": _f(parts[1]),
+            "high_price": _f(parts[4]),
+            "low_price": _f(parts[5]),
+            "turnover": 0.0,
+            "turnover_rate": None,
+            "volume_ratio": None,
+            "pe_ratio": None,
+            "circulating_market_value": None,
+            "total_market_value": None,
+        }
+    except (ValueError, IndexError) as e:
+        logger.debug(f"解析腾讯外盘行情失败: {e}")
+        return None
+
+
 def _fetch_tencent_quotes(symbols: list[str]) -> list[dict]:
     """批量获取腾讯实时行情(直连 + 按 host 节流 + 退避重试 + 短TTL缓存)。"""
     if not symbols:
@@ -173,7 +222,12 @@ def _fetch_tencent_quotes(symbols: list[str]) -> list[dict]:
 
     results = []
     for line in text.strip().split(";"):
-        parsed = _parse_tencent_line(line)
+        if not line.strip():
+            continue
+        if "hf_" in line.split('="', 1)[0]:
+            parsed = _parse_tencent_hf_line(line)
+        else:
+            parsed = _parse_tencent_line(line)
         if parsed and parsed["current_price"] > 0:
             results.append(parsed)
     if results:

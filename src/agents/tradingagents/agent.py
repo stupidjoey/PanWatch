@@ -575,6 +575,6 @@ class TradingAgentsAgent(BaseAgent):
         est = estimate_cost(
             debate_rounds=ta_config.get("max_debate_rounds", 1),
             selected_analysts=ta_config.get("selected_analysts", []),
-            model=ta_config.get("deep_think_llm", "deepseek-chat"),
+            model=ta_config.get("deep_think_llm", "deepseek-flash"),
         )
         return (est["cost_low_usd"] + est["cost_high_usd"]) / 2

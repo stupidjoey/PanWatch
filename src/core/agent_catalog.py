@@ -131,7 +131,7 @@ AGENT_SEED_SPECS: tuple[AgentSeedSpec, ...] = (
         name="tradingagents",
         display_name="TradingAgents 深度分析",
         description="多 Agent 投资决策框架(基本面/情绪/新闻/技术 + 看多看空辩论 + 风控 + PM)。"
-        "单次 3-5 分钟、~$0.05 (deepseek-chat)。需手动触发,默认关闭。",
+        "单次 3-5 分钟、~$0.05 (deepseek-flash)。需手动触发,默认关闭。",
         enabled=False,
         schedule="",
         execution_mode="single",
@@ -146,7 +146,7 @@ AGENT_SEED_SPECS: tuple[AgentSeedSpec, ...] = (
             "cache_ttl_hours": 12,
             "output_language": "Chinese",
             "deep_model": "",       # 留空走默认 AI Service 的 model;可填如 "claude-sonnet-4"
-            "quick_model": "",      # 留空 = deep_model;可填便宜模型如 "deepseek-chat"
+            "quick_model": "",      # 留空 = deep_model;可填便宜模型如 "deepseek-flash"
             "timeout_minutes": 15,
             "emit_paper_trading_signal": False,  # 是否把 BUY 决策写入 StrategySignalRun
                                                   # 驱动模拟盘自动开仓 (默认关,需用户主动启用)
