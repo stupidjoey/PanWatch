@@ -170,3 +170,15 @@ def md_stock_data(symbols: list[str], market: str) -> list:
         prev_close=q.prev_close or 0.0, timestamp=q.timestamp,
         quote_date=q.quote_date, source_timestamp=q.source_timestamp, source=q.source,
     ) for q in quotes]
+
+
+def md_fund_quote_rows(symbols: list[str]) -> list[dict]:
+    """场外基金净值(东财),返回与 md_quote_rows 同形 dict。"""
+    from marketdata.symbol import Market, Symbol
+    from marketdata.vendors.fundnav import EastmoneyFundNavVendor
+
+    syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+    if not syms:
+        return []
+    quotes = EastmoneyFundNavVendor().fetch([Symbol(Market.CN, s) for s in syms], {})
+    return [_quote_to_row(q) for q in quotes]

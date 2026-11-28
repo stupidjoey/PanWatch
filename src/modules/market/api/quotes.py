@@ -1,12 +1,15 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from src.platform.marketdata.marketdata_client import md_quote_rows
+from src.platform.marketdata.marketdata_client import md_fund_quote_rows, md_quote_rows
 from src.platform.marketdata.models import MarketCode
 from src.platform.marketdata.quote_display import daily_quote_fields
+from src.platform.persistence.database import get_db
+from src.platform.persistence.models import Stock
+from sqlalchemy.orm import Session
 from src.web.errors import api_error
 
 router = APIRouter()
@@ -20,6 +23,16 @@ class QuoteItem(BaseModel):
 
 class QuoteBatchRequest(BaseModel):
     items: list[QuoteItem] = Field(default_factory=list, max_length=500)
+
+
+
+
+def _fund_symbols(db: Session, symbols: list[str]) -> set[str]:
+    """从 stocks 表识别场外基金(asset_type=fund)。"""
+    if not symbols:
+        return set()
+    rows = db.query(Stock.symbol).filter(Stock.symbol.in_(symbols), Stock.asset_type == "fund").all()
+    return {row[0] for row in rows}
 
 
 def _parse_market(market: str) -> MarketCode:
@@ -73,10 +86,13 @@ def _quote_to_response(symbol: str, market: MarketCode, quote: dict | None) -> d
 
 
 @router.get("/{symbol}")
-async def get_quote(symbol: str, market: str = "CN"):
+async def get_quote(symbol: str, market: str = "CN", db: Session = Depends(get_db)):
     """获取单只股票实时行情"""
     market_code = _parse_market(market)
-    rows = await asyncio.to_thread(md_quote_rows, [symbol], market_code.value)
+    if market_code == MarketCode.CN and symbol in _fund_symbols(db, [symbol]):
+        rows = await asyncio.to_thread(md_fund_quote_rows, [symbol])
+    else:
+        rows = await asyncio.to_thread(md_quote_rows, [symbol], market_code.value)
     if not rows:
         raise api_error(404, "quote_not_found", "行情不存在")
     quote_map = {item.get("symbol"): item for item in rows}
@@ -87,7 +103,7 @@ async def get_quote(symbol: str, market: str = "CN"):
 
 
 @router.post("/batch")
-async def get_quotes_batch(payload: QuoteBatchRequest):
+async def get_quotes_batch(payload: QuoteBatchRequest, db: Session = Depends(get_db)):
     """批量获取股票实时行情"""
     if not payload.items:
         return []
@@ -98,6 +114,10 @@ async def get_quotes_batch(payload: QuoteBatchRequest):
         market_items.setdefault(market_code, []).append(item.symbol)
 
     quotes_by_market: dict[MarketCode, dict[str, dict]] = {}
+    cn_symbols = market_items.get(MarketCode.CN, [])
+    fund_symbols = _fund_symbols(db, list(dict.fromkeys(cn_symbols)))
+    if fund_symbols:
+        market_items[MarketCode.CN] = [s for s in cn_symbols if s not in fund_symbols]
     async def load(market_code, symbols):
         try:
             return market_code, await asyncio.wait_for(
@@ -108,8 +128,11 @@ async def get_quotes_batch(payload: QuoteBatchRequest):
             logger.warning("Batch quotes unavailable for market %s", market_code.value, exc_info=True)
             return market_code, []
 
-    for market_code, rows in await asyncio.gather(*(load(market, symbols) for market, symbols in market_items.items())):
-        quotes_by_market[market_code] = {item.get("symbol"): item for item in rows}
+    load_tasks = [load(market, symbols) for market, symbols in market_items.items() if symbols]
+    if fund_symbols:
+        load_tasks.append(load(MarketCode.CN, list(fund_symbols)))
+    for market_code, rows in await asyncio.gather(*load_tasks):
+        quotes_by_market.setdefault(market_code, {}).update({item.get("symbol"): item for item in rows})
 
     results = []
     for item in payload.items:

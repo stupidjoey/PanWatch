@@ -14,6 +14,7 @@ from __future__ import annotations
 from marketdata.vendors.capital_flow import EastmoneyCapitalFlowVendor, SinaCapitalFlowVendor
 from marketdata.vendors.eastmoney import EastmoneyQuoteVendor
 from marketdata.vendors.events import EventsVendor
+from marketdata.vendors.fundnav import EastmoneyFundNavVendor
 from marketdata.vendors.fundamentals import EastmoneyFundamentalsVendor, TencentFundamentalsVendor
 from marketdata.vendors.flash_news import (
     ClsFlashNewsVendor,
@@ -50,6 +51,7 @@ VENDOR_CLASSES_BY_TYPE: dict[str, dict[str, type]] = {
         "sina": SinaQuoteVendor,
         "eastmoney": EastmoneyQuoteVendor,
         "yfinance": YFinanceQuoteVendor,
+        "fundnav": EastmoneyFundNavVendor,
     },
     "kline": {
         "tencent": TencentKlineVendor,
