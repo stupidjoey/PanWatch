@@ -394,6 +394,55 @@ def _find_cross_days(
     return None
 
 
+
+
+def _fetch_akshare_kline_fallback(symbol: str, market: MarketCode, days: int) -> list[KlineData]:
+    """东财/腾讯都不可达时的 akshare 新浪源兜底(CN/HK 个股)。"""
+    import warnings
+
+    warnings.filterwarnings("ignore")
+    try:
+        import akshare as ak
+    except ImportError:
+        return []
+
+    sym = (symbol or "").strip()
+    if not sym:
+        return []
+    try:
+        if market == MarketCode.CN:
+            from src.platform.marketdata.cn_symbol import get_cn_prefix
+
+            df = ak.stock_zh_a_daily(symbol=f"{get_cn_prefix(sym)}{sym}", adjust="qfq")
+        elif market == MarketCode.HK:
+            df = ak.stock_hk_daily(symbol=sym, adjust="qfq")
+        else:
+            return []
+    except Exception as exc:  # noqa: BLE001 - 兜底源失败即放弃
+        logger.debug("akshare K线兜底失败 %s: %s", sym, exc)
+        return []
+
+    if df is None or getattr(df, "empty", True):
+        return []
+    need = max(1, int(days or 1))
+    out: list[KlineData] = []
+    for _, row in df.tail(max(need, 120)).iterrows():
+        try:
+            out.append(
+                KlineData(
+                    date=str(row["date"])[:10],
+                    open=float(row["open"]),
+                    close=float(row["close"]),
+                    high=float(row["high"]),
+                    low=float(row["low"]),
+                    volume=float(row.get("volume") or 0),
+                )
+            )
+        except Exception:
+            continue
+    return out
+
+
 class KlineCollector:
     """K线数据采集器（腾讯 API）"""
 
@@ -461,8 +510,15 @@ class KlineCollector:
                 else (max(120, int(days * 0.6)) if self.market in (MarketCode.CN, MarketCode.HK) else 1))
         want = min(max(days, 3000), 20000) if self.market in (MarketCode.CN, MarketCode.HK) else days
         bars = get_market_data().klines(symbol, market=self.market.value, days=want, min_count=need)
-        return [KlineData(date=b.date, open=b.open, close=b.close, high=b.high,
-                          low=b.low, volume=b.volume) for b in bars]
+        out = [KlineData(date=b.date, open=b.open, close=b.close, high=b.high,
+                         low=b.low, volume=b.volume) for b in bars]
+        if len(out) >= need:
+            return out
+        fallback = _fetch_akshare_kline_fallback(symbol, self.market, days)
+        if len(fallback) > len(out):
+            logger.debug("K线使用 akshare 新浪兜底: %s %d 根", symbol, len(fallback))
+            return fallback
+        return out
 
     def get_technical_indicators(
         self, symbol: str = "", klines: list[KlineData] | None = None
