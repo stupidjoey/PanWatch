@@ -128,9 +128,19 @@ async def get_quotes_batch(payload: QuoteBatchRequest, db: Session = Depends(get
             logger.warning("Batch quotes unavailable for market %s", market_code.value, exc_info=True)
             return market_code, []
 
+    async def load_funds(symbols):
+        try:
+            return MarketCode.CN, await asyncio.wait_for(
+                asyncio.to_thread(md_fund_quote_rows, list(dict.fromkeys(symbols))),
+                timeout=15,
+            )
+        except Exception:
+            logger.warning("Fund NAV quotes unavailable", exc_info=True)
+            return MarketCode.CN, []
+
     load_tasks = [load(market, symbols) for market, symbols in market_items.items() if symbols]
     if fund_symbols:
-        load_tasks.append(load(MarketCode.CN, list(fund_symbols)))
+        load_tasks.append(load_funds(list(fund_symbols)))
     for market_code, rows in await asyncio.gather(*load_tasks):
         quotes_by_market.setdefault(market_code, {}).update({item.get("symbol"): item for item in rows})
 
