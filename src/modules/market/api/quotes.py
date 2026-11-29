@@ -93,6 +93,11 @@ async def get_quote(symbol: str, market: str = "CN", db: Session = Depends(get_d
         rows = await asyncio.to_thread(md_fund_quote_rows, [symbol])
     else:
         rows = await asyncio.to_thread(md_quote_rows, [symbol], market_code.value)
+        if market_code == MarketCode.CN and not any((item.get("current_price") or 0) for item in rows):
+            try:
+                rows = await asyncio.to_thread(md_fund_quote_rows, [symbol]) or rows
+            except Exception:
+                logger.warning("Fund NAV fallback unavailable", exc_info=True)
     if not rows:
         raise api_error(404, "quote_not_found", "行情不存在")
     quote_map = {item.get("symbol"): item for item in rows}
@@ -143,6 +148,25 @@ async def get_quotes_batch(payload: QuoteBatchRequest, db: Session = Depends(get
         load_tasks.append(load_funds(list(fund_symbols)))
     for market_code, rows in await asyncio.gather(*load_tasks):
         quotes_by_market.setdefault(market_code, {}).update({item.get("symbol"): item for item in rows})
+
+    # 交易所查不到价的 CN 标的（典型：ETF 联接基金被登记成 etf，实际是场外申购）再走场外基金净值兜底。
+    cn_quotes = quotes_by_market.setdefault(MarketCode.CN, {})
+    cn_all = list(dict.fromkeys(cn_symbols))
+    missing_cn = [
+        s for s in cn_all
+        if not cn_quotes.get(s) or cn_quotes[s].get("current_price") in (None, 0)
+    ]
+    if missing_cn:
+        try:
+            rows = await asyncio.wait_for(
+                asyncio.to_thread(md_fund_quote_rows, missing_cn),
+                timeout=20,
+            )
+            for item in rows:
+                if item.get("current_price"):
+                    cn_quotes[item.get("symbol")] = item
+        except Exception:
+            logger.warning("Fund NAV fallback unavailable", exc_info=True)
 
     results = []
     for item in payload.items:
