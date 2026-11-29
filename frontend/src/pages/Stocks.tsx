@@ -1238,18 +1238,27 @@ export default function StocksPage() {
     return { suggestion: null, kline: null }
   }
 
-  const unpricedAccountIds = new Set(
-    (portfolio?.accounts || []).filter(account => account.positions.some(position => position.current_price == null)).map(account => account.id),
+  const unpricedCountByAccount = new Map(
+    (portfolio?.accounts || []).map(account => [
+      account.id,
+      account.positions.filter(position => position.current_price == null).length,
+    ]),
   )
-  const portfolioTotalsReady = unpricedAccountIds.size === 0
+  const unpricedAccountIds = new Set(
+    [...unpricedCountByAccount.entries()].filter(([, count]) => count > 0).map(([id]) => id),
+  )
+  const unpricedPositionsCount = [...unpricedCountByAccount.values()].reduce((sum, count) => sum + count, 0)
+  const quotesPartial = unpricedPositionsCount > 0
+  const partialPrefix = quotesPartial ? '≈' : ''
+  const portfolioTotalsReady = !quotesPartial
 
   const positionRatio = useMemo(() => {
-    if (!portfolio || !portfolioTotalsReady) return null
+    if (!portfolio) return null
     const mv = portfolio.total.total_market_value || 0
     const assets = portfolio.total.total_assets || 0
     const pct = assets > 0 ? (mv / assets * 100) : 0
     return { mv, assets, pct }
-  }, [portfolio, portfolioTotalsReady])
+  }, [portfolio])
 
   const positionsCount = useMemo(() => {
     return (portfolio?.accounts || []).reduce((acc, a) => acc + (a.positions?.length || 0), 0)
@@ -1431,7 +1440,12 @@ export default function StocksPage() {
               <span className="text-[12px]">{stockT('stocksPage.messages.totalMarketValue')}</span>
             </div>
             <div className="text-[20px] font-bold text-foreground font-mono">
-              {portfolioTotalsReady ? formatMoney(portfolio.total.total_market_value) : '--'}
+              {partialPrefix}{formatMoney(portfolio.total.total_market_value)}
+              {quotesPartial && (
+                <span className="block text-[10px] font-normal text-muted-foreground">
+                  {stockT('stocksPage.messages.quotesIncomplete', { count: unpricedPositionsCount })}
+                </span>
+              )}
             </div>
           </div>
           <div className="card p-4">
@@ -1444,10 +1458,10 @@ export default function StocksPage() {
               <span className="text-[12px]">{stockT('stocksPage.messages.totalPnl')}</span>
             </div>
             <div className={`text-[20px] font-bold font-mono ${marketSignTextClass(portfolioTotalsReady ? portfolio.total.total_pnl : null)}`}>
-              {portfolioTotalsReady ? `${portfolio.total.total_pnl >= 0 ? '+' : ''}${formatMoney(portfolio.total.total_pnl)}` : '--'}
-              {portfolioTotalsReady && <span className="block text-[13px] md:inline md:ml-1.5">
+              {partialPrefix}{portfolio.total.total_pnl >= 0 ? '+' : ''}{formatMoney(portfolio.total.total_pnl)}
+              <span className="block text-[13px] md:inline md:ml-1.5">
                 ({portfolio.total.total_pnl_pct >= 0 ? '+' : ''}{portfolio.total.total_pnl_pct.toFixed(2)}%)
-              </span>}
+              </span>
             </div>
           </div>
 
@@ -1468,8 +1482,8 @@ export default function StocksPage() {
                   <span className="text-[12px]">{stockT('stocksPage.messages.todayPnl')}</span>
                 </div>
                 <div className={`text-[20px] font-bold font-mono ${marketSignTextClass(portfolioTotalsReady ? dayPnl : null)}`}>
-                  {portfolioTotalsReady ? `${isUp ? '+' : ''}${formatMoney(dayPnl)}` : '--'}
-                  {portfolioTotalsReady && <span className="block text-[13px] md:inline md:ml-1.5">({pct >= 0 ? '+' : ''}{pct.toFixed(2)}%)</span>}
+                  {partialPrefix}{isUp ? '+' : ''}{formatMoney(dayPnl)}
+                  <span className="block text-[13px] md:inline md:ml-1.5">({pct >= 0 ? '+' : ''}{pct.toFixed(2)}%)</span>
                 </div>
               </div>
             )
@@ -1490,7 +1504,7 @@ export default function StocksPage() {
               <span className="text-[12px]">{stockT('stocksPage.messages.totalAssets')}</span>
             </div>
             <div className="text-[20px] font-bold text-foreground font-mono">
-              {portfolioTotalsReady ? formatMoney(portfolio.total.total_assets) : '--'}
+              {partialPrefix}{formatMoney(portfolio.total.total_assets)}
             </div>
           </div>
 
@@ -1692,19 +1706,19 @@ export default function StocksPage() {
                   <div className="flex items-center gap-2.5 md:gap-6 min-w-0">
                     <div className="text-left md:text-right">
                       <div className="text-[10px] md:text-[11px] text-muted-foreground">{stockT('stocksPage.messages.marketValue')}</div>
-                      <div className="text-[12px] md:text-[13px] font-mono font-medium whitespace-nowrap">{unpricedAccountIds.has(account.id) ? '--' : formatMoney(account.total_market_value)}</div>
+                      <div className="text-[12px] md:text-[13px] font-mono font-medium whitespace-nowrap">{unpricedCountByAccount.get(account.id) ? '≈' : ''}{formatMoney(account.total_market_value)}</div>
                     </div>
                     <div className="text-left md:text-right">
                       <div className="text-[10px] md:text-[11px] text-muted-foreground">{stockT('stocksPage.messages.pnl')}</div>
                       <div className={`text-[12px] md:text-[13px] font-mono font-medium whitespace-nowrap ${marketSignTextClass(unpricedAccountIds.has(account.id) ? null : account.total_pnl)}`}>
-                        {unpricedAccountIds.has(account.id) ? '--' : `${account.total_pnl >= 0 ? '+' : ''}${formatMoney(account.total_pnl)}`}
-                        {!unpricedAccountIds.has(account.id) && <span className="text-[10px] md:text-[11px] ml-1 hidden md:inline">({account.total_pnl_pct >= 0 ? '+' : ''}{account.total_pnl_pct.toFixed(2)}%)</span>}
+                        {unpricedCountByAccount.get(account.id) ? '≈' : ''}{account.total_pnl >= 0 ? '+' : ''}{formatMoney(account.total_pnl)}
+                        <span className="text-[10px] md:text-[11px] ml-1 hidden md:inline">({account.total_pnl_pct >= 0 ? '+' : ''}{account.total_pnl_pct.toFixed(2)}%)</span>
                       </div>
                     </div>
                     <div className="text-left md:text-right">
                       <div className="text-[10px] md:text-[11px] text-muted-foreground">{stockT('stocksPage.messages.today')}</div>
                       <div className={`text-[12px] md:text-[13px] font-mono font-medium whitespace-nowrap ${marketSignTextClass(unpricedAccountIds.has(account.id) ? null : account.total_daily_pnl)}`}>
-                        {unpricedAccountIds.has(account.id) ? '--' : `${account.total_daily_pnl >= 0 ? '+' : ''}${formatMoney(account.total_daily_pnl)}`}
+                        {unpricedCountByAccount.get(account.id) ? '≈' : ''}{account.total_daily_pnl >= 0 ? '+' : ''}{formatMoney(account.total_daily_pnl)}
                       </div>
                     </div>
                     <div className="text-left md:text-right hidden sm:block">

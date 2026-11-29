@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from src.platform.persistence.database import get_db
 from src.platform.persistence.models import Account, PriceAlertRule, Position, Stock
-from src.platform.marketdata.marketdata_client import md_quote_rows
+from src.platform.marketdata.marketdata_client import md_fund_quote_rows, md_quote_rows
 from src.platform.marketdata.collectors.market_http import TTLCache
 from src.platform.marketdata.models import MarketCode
 from src.platform.marketdata.quote_display import daily_quote_fields
@@ -629,11 +629,25 @@ def _fetch_quotes_for_stocks(stocks: list[Stock]) -> dict[tuple[str, str], dict]
     else:
         results = [fetch_batch(batch) for batch in batches]
 
-    return {
+    merged: dict[tuple[str, str], dict] = {
         (market, item["symbol"]): item
         for (market, _), items in zip(batches, results, strict=True)
         for item in items
     }
+
+    # 场外基金没有交易所行情，用天天基金净值兜底（只补缺失的 CN 标的，失败不影响其它行情）。
+    missing_funds = [
+        s.symbol for s in stocks
+        if s.market == "CN" and ("CN", s.symbol) not in merged
+    ]
+    if missing_funds:
+        try:
+            for item in md_fund_quote_rows(missing_funds):
+                merged.setdefault(("CN", item["symbol"]), item)
+        except Exception as e:
+            logger.warning(f"获取场外基金净值失败: {e}")
+
+    return merged
 
 
 # 组合基准/归因结果缓存:重建全持仓 NAV 很贵(逐只拉 K 线),按持仓指纹缓存结果。
